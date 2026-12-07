@@ -1,6 +1,5 @@
-packaging
-matplotlib
-numpyp
-pandas
-cartopy
-mpl_toolkits
+numpy>=2.2.2,<3
+pandas>=2.2.3,<4
+plotly>=5.24,<8
+pytest>=8.3.4
+ruff>=0.9

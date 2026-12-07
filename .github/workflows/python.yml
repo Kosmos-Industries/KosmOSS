@@ -7,34 +7,29 @@ on:
     branches: ["main"]
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Install Python
-        uses: actions/setup-python@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install poetry
         uses: abatilo/actions-poetry@v4
-      - name: Setup local virtual environment
+      - name: Use an in-project virtual environment
         run: |
           poetry config virtualenvs.create true --local
           poetry config virtualenvs.in-project true --local
-      - uses: actions/cache@v3
-        name: Define a cache for the virtual environment based on the lock file
+      - uses: actions/cache@v4
         with:
           path: ./.venv
-          key: venv-${{ hashFiles('poetry.lock') }}
-      - name: Create lock file if it does not exist
-        run: poetry lock
-      - name: Install project dependencies
+          key: venv-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - name: Install dependencies
         run: poetry install
+      - name: Lint
+        run: |
+          poetry run ruff format --check viz
+          poetry run ruff check viz
       - name: Test
         run: poetry run pytest -v
-  ruff:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/ruff-action@v3
-        with:
-          src: "./viz"
-          args: "format --check"

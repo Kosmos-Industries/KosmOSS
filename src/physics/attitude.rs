@@ -1,39 +1,33 @@
-use crate::models::spacecraft::SpacecraftProperties;
+//! Rigid-body rotational dynamics.
+
+use crate::constants::MU_EARTH;
 use crate::models::State;
-use crate::numerics::quaternion::{compute_quaternion_derivative, Quaternion};
 use nalgebra as na;
 
-pub fn calculate_torque<T: SpacecraftProperties>(state: &State<T>) -> na::Vector3<f64> {
-    // Gravity gradient torque
-    let r = state.position;
-    let r_mag = r.magnitude();
-    let r_unit = r.normalize();
-
-    let inertia = &state.inertia_tensor;
-
-    // Transform body frame to inertial frame
-    let rot_matrix = state.quaternion.to_rotation_matrix();
-    let z_body = rot_matrix.transpose() * r_unit;
-
-    // Calculate gravity gradient torque
-    (3.0 * crate::constants::G * crate::constants::M_EARTH / (2.0 * r_mag.powi(3)))
-        * z_body.cross(&(inertia * z_body))
+/// Gravity-gradient torque in the body frame \[N m\]: `τ = 3μ/r³ · (r̂ × I r̂)`.
+pub fn gravity_gradient_torque<T>(state: &State<'_, T>) -> na::Vector3<f64> {
+    let r = state.position.norm();
+    let body_to_inertial = state.quaternion.to_rotation_matrix();
+    let nadir_body = body_to_inertial.transpose() * (state.position / r);
+    (3.0 * MU_EARTH / r.powi(3)) * nadir_body.cross(&(state.inertia_tensor * nadir_body))
 }
 
-pub fn angular_acceleration<T: SpacecraftProperties>(
-    state: &State<T>,
-    external_torque: Option<na::Vector3<f64>>,
+/// Euler's rotation equation, `ω̇ = I⁻¹ (τ − ω × Iω)`, with gravity-gradient torque plus the
+/// supplied body-frame control torque.
+///
+/// # Panics
+///
+/// Panics if the inertia tensor is singular.
+pub fn angular_acceleration<T>(
+    state: &State<'_, T>,
+    control_torque: &na::Vector3<f64>,
 ) -> na::Vector3<f64> {
     let inertia = state.inertia_tensor;
     let w = state.angular_velocity;
-
-    let torque = external_torque.unwrap_or_else(|| calculate_torque(state));
-    let gyro = w.cross(&(inertia * w));
-
-    inertia.try_inverse().unwrap() * (torque - gyro)
-}
-
-pub fn quaternion_derivative<T: SpacecraftProperties>(state: &State<T>) -> Quaternion {
-    // Only use body angular velocity for quaternion propagation
-    compute_quaternion_derivative(&state.quaternion, &state.angular_velocity)
+    let torque = gravity_gradient_torque(state) + control_torque;
+    let gyroscopic = w.cross(&(inertia * w));
+    inertia
+        .try_inverse()
+        .expect("inertia tensor must be invertible")
+        * (torque - gyroscopic)
 }

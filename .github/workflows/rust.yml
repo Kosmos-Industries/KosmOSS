@@ -8,40 +8,30 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
 
 jobs:
-  build:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Cache
-        uses: actions/cache@v3
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-            Cargo.lock
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-      - name: Build
-        run: cargo build
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked
       - name: Test
-        run: cargo test
-      - name: Lint
-        run: cargo clippy --no-deps
-  format:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install nightly toolchain
-        run: |
-          rustup toolchain install nightly
-          rustup component add rustfmt --toolchain nightly
-      - name: Format using rustfmt
-        run: cargo +nightly fmt --check
+        run: cargo test --locked
+      - name: Docs
+        run: cargo doc --no-deps --locked
+      - name: Simulate
+        run: cargo run --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulation-data
+          path: output/simulation_data.csv

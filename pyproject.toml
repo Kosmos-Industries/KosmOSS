@@ -1,24 +1,36 @@
 [project]
-name = "kosmoss"
+name = "kosmoss-viz"
 version = "0.1.0"
-description = ""
-authors = [
-    {name = "Your Name",email = "you@example.com"}
-]
+description = "Visualization tools for KosmOSS simulation telemetry"
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.10"
 dependencies = [
     "numpy (>=2.2.2,<3.0.0)",
-    "pandas (>=2.2.3,<3.0.0)",
-    "matplotlib (>=3.10.0,<4.0.0)",
-    "cartopy (>=0.24.1,<0.25.0)",
-    "pytest (>=8.3.4,<9.0.0)"
+    "pandas (>=2.2.3,<4.0.0)",
+    "plotly (>=5.24,<8.0.0)",
 ]
-packages = [{ include = "viz" }]
+
+[dependency-groups]
+dev = [
+    "pytest (>=8.3.4,<10.0.0)",
+    "ruff (>=0.9)",
+]
 
 [tool.poetry]
 package-mode = false
 
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+# Long lines are left to the formatter (embedded HTML/JS strings cannot be wrapped).
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["viz/tests"]
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

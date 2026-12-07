@@ -1,3 +1,5 @@
+//! Physical models and equations of motion.
+
 pub mod attitude;
 pub mod drag;
 pub mod dynamics;

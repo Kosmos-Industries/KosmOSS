@@ -1,29 +1,42 @@
-use crate::physics::dynamics::EquationsOfMotion;
+//! Classic fourth-order Runge–Kutta integrator.
 
-pub struct RK4<T: EquationsOfMotion> {
-    eom: T,
+use crate::physics::dynamics::EquationsOfMotion;
+use std::ops::{Add, Mul};
+
+/// Advances `state` by one fixed step `dt` using RK4.
+pub fn rk4_step<E>(eom: &E, state: &E::State, dt: f64) -> E::State
+where
+    E: EquationsOfMotion,
+    E::State: Copy + Add<Output = E::State> + Mul<f64, Output = E::State>,
+{
+    let s = *state;
+    let k1 = eom.derivative(&s);
+    let k2 = eom.derivative(&(s + k1 * (dt / 2.0)));
+    let k3 = eom.derivative(&(s + k2 * (dt / 2.0)));
+    let k4 = eom.derivative(&(s + k3 * dt));
+    s + (k1 + k2 * 2.0 + k3 * 2.0 + k4) * (dt / 6.0)
 }
 
-impl<T: EquationsOfMotion> RK4<T>
-where
-    T::State: Clone + std::ops::Add<Output = T::State> + std::ops::Mul<f64, Output = T::State>,
-{
-    pub fn new(eom: T) -> Self {
-        RK4 { eom }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use approx::assert_relative_eq;
+
+    /// ẋ = x, exact solution x(t) = eᵗ.
+    struct Exponential;
+
+    impl EquationsOfMotion for Exponential {
+        type State = f64;
+
+        fn derivative(&self, x: &f64) -> f64 {
+            *x
+        }
     }
 
-    pub fn integrate(&self, state: &T::State, dt: f64) -> T::State {
-        let k1 = self.eom.compute_derivative(state);
-
-        let state2 = state.clone() + k1.clone() * (dt / 2.0);
-        let k2 = self.eom.compute_derivative(&state2);
-
-        let state3 = state.clone() + k2.clone() * (dt / 2.0);
-        let k3 = self.eom.compute_derivative(&state3);
-
-        let state4 = state.clone() + k3.clone() * dt;
-        let k4 = self.eom.compute_derivative(&state4);
-
-        state.clone() + (k1 + k2 * 2.0 + k3 * 2.0 + k4) * (dt / 6.0)
+    #[test]
+    fn integrates_exponential_to_fourth_order() {
+        let dt = 0.01;
+        let x = (0..100).fold(1.0, |x, _| rk4_step(&Exponential, &x, dt));
+        assert_relative_eq!(x, std::f64::consts::E, epsilon = 1e-9);
     }
 }

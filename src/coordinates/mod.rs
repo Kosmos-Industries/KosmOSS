@@ -1,3 +1,7 @@
-pub mod coordinate_transformation;
-pub mod eop_errors;
-pub mod eop_manager;
+//! Reference frames and Earth Orientation Parameters.
+
+pub mod eop;
+pub mod frames;
+
+pub use eop::{EopData, EopError, EopTable};
+pub use frames::{gcrs_to_itrs, itrs_to_geodetic, Geodetic};

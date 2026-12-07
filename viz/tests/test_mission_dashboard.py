@@ -93,3 +93,19 @@ def test_dashboard_renders_standalone_html(tmp_path):
         assert f'id="{fig_id}"' in page
     assert "No burns were executed" in page
     assert "Ground impact" in page
+
+
+def test_plotly_loads_before_any_chart_when_burns_present(tmp_path):
+    df = make_telemetry()
+    df.loc[35:40, "Thrust X (N)"] = 50.0
+    csv_path = tmp_path / "telemetry.csv"
+    out_path = tmp_path / "dashboard.html"
+    df.to_csv(csv_path, index=False)
+
+    md.main(["--csv", str(csv_path), "--out", str(out_path)])
+
+    page = out_path.read_text(encoding="utf-8")
+    head, body = page.split("</head>", 1)
+    assert "plotly.js" in head and "plotly.js" not in body
+    assert 'id="thrust"' in body
+    assert "No burns were executed" not in body

@@ -17,9 +17,10 @@ KosmOSS is a comprehensive spacecraft simulation and control software stack writ
 - Energy and angular momentum conservation tracking
 
 KosmOSS is currently in an alpha state, providing a 6DOF simulation environment for spacecraft dynamics and control.
-The default scenario (`MissionConfig::default()` in `src/mission.rs`) starts a tumbling smallsat on a
-50 × 400 km near-polar orbit: it detumbles, prepares for and enters a maneuver, then re-enters and
-the run stops at ground impact.
+The default scenario (`MissionConfig::default()` in `src/mission.rs`) is an orbit raise: a tumbling
+smallsat on a 300 × 400 km near-polar orbit detumbles, is commanded to maneuver at T+1000 s, burns
+prograde at the next periapsis to raise apoapsis to 800 km, and coasts up to the new apoapsis. If a
+scenario re-enters, the run stops at ground impact.
 
 ## Requirements
 
@@ -69,7 +70,7 @@ This writes `output/mission_dashboard.html`, a single self-contained page that w
 - Ground track on a world map and an interactive 3D inertial trajectory
 - Linked telemetry charts (zooming one zooms all): altitude, body rates against FSM thresholds,
   control torque against the actuator limit, attitude quaternion, thrust
-- Energy and angular momentum drift, an entry-corridor plot, and mode-transition and telemetry tables
+- Energy and angular momentum drift, an altitude-vs-speed plot, and mode-transition and telemetry tables
 
 Use `--csv` and `--out` to choose other input and output paths.
 

@@ -41,15 +41,17 @@ pub struct MissionConfig {
 }
 
 impl Default for MissionConfig {
-    /// A 50 × 400 km near-polar orbit starting at apoapsis with a tumbling vehicle.
+    /// Orbit raise: a tumbling vehicle on a 300 × 400 km near-polar orbit, starting at
+    /// apoapsis, detumbles, is commanded to maneuver at T+1000 s, burns prograde at the next
+    /// periapsis (≈T+2670 s) to raise apoapsis to 800 km, then coasts up to the new apoapsis.
     fn default() -> Self {
         Self {
             start_epoch: Epoch::from_gregorian_utc_hms(2024, 3, 1, 23, 10, 0),
-            duration: 3_200.0,
+            duration: 6_000.0,
             time_step: 0.01,
             telemetry_interval: 600,
             initial_orbit: KeplerianElements::from_apsides(
-                WGS84_A + 50e3,
+                WGS84_A + 300e3,
                 WGS84_A + 400e3,
                 89_f64.to_radians(),
                 std::f64::consts::PI,
@@ -58,9 +60,11 @@ impl Default for MissionConfig {
             ),
             initial_attitude: Quaternion::IDENTITY,
             initial_angular_velocity: na::Vector3::new(0.05, 0.02, 0.01),
-            attitude_gains: (1.0, 0.1),
+            // ζ ≈ 0.95 (kd / 2√kp). The previous (1.0, 0.1) gave ζ ≈ 0.05 and could
+            // overshoot into Emergency from some starting attitudes.
+            attitude_gains: (0.1, 0.6),
             maneuver_time: 1_000.0,
-            maneuver_target: (Apsis::Apoapsis, 400e3),
+            maneuver_target: (Apsis::Apoapsis, 800e3),
         }
     }
 }
@@ -335,5 +339,65 @@ fn load_eop_table() -> (Option<Cow<'static, EopTable>>, EopSource) {
     match EopTable::download() {
         Ok(table) => (Some(Cow::Owned(table)), EopSource::Downloaded),
         Err(_) => (None, EopSource::Defaults),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::orbital::Apsides;
+
+    /// Positions/velocities in telemetry are in km and km/s.
+    fn apsides_of(record: &TelemetryRecord) -> Apsides {
+        let r = na::Vector3::new(record.position_x, record.position_y, record.position_z) * 1e3;
+        let v = na::Vector3::new(record.velocity_x, record.velocity_y, record.velocity_z) * 1e3;
+        Apsides::from_cartesian(&r, &v)
+    }
+
+    #[test]
+    fn orbit_raise_burns_at_periapsis_and_reaches_target() {
+        // Start shortly before periapsis so the test stays fast in debug builds.
+        let base = MissionConfig::default();
+        let config = MissionConfig {
+            duration: 800.0,
+            telemetry_interval: 1_000,
+            initial_orbit: KeplerianElements {
+                true_anomaly: 2.0 * std::f64::consts::PI - 0.6,
+                ..base.initial_orbit
+            },
+            initial_angular_velocity: na::Vector3::new(0.02, 0.0, 0.0),
+            maneuver_time: 100.0,
+            ..base
+        };
+
+        let mut records = Vec::new();
+        let summary = run(
+            &config,
+            |record| {
+                records.push(record.clone());
+                Ok(())
+            },
+            |_| {},
+        )
+        .unwrap();
+
+        assert!(summary
+            .events
+            .iter()
+            .any(|e| matches!(e, MissionEvent::ManeuverCommanded { .. })));
+        let burns = records
+            .iter()
+            .filter(|r| (r.thrust_x, r.thrust_y, r.thrust_z) != (0.0, 0.0, 0.0))
+            .count();
+        assert!(burns > 0, "orbit-raise burn never fired");
+
+        let final_apsides = apsides_of(records.last().unwrap());
+        let target = WGS84_A + config.maneuver_target.1;
+        assert!(
+            (final_apsides.apoapsis - target).abs() <= ApsisTargeting::DEFAULT_TOLERANCE,
+            "apoapsis {:.0} m, target {target:.0} m",
+            final_apsides.apoapsis
+        );
+        assert!((final_apsides.periapsis - (WGS84_A + 300e3)).abs() < 1e3);
     }
 }

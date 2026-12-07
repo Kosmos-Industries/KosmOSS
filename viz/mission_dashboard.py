@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import plotly
 import plotly.graph_objects as go
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -342,12 +343,15 @@ def ground_track_figure(df: pd.DataFrame) -> go.Figure:
 
 
 def _camera_facing(df: pd.DataFrame, distance: float = 1.9) -> dict:
-    """Camera eye looking at the Earth from above the trajectory's mean direction, so the
-    track is in front of the globe rather than behind it."""
-    mean = df[POS].to_numpy().mean(axis=0)
-    norm = np.linalg.norm(mean)
-    direction = mean / norm if norm > 0 else np.array([1.0, 1.0, 0.6]) / np.sqrt(2.36)
-    x, y, z = distance * direction
+    """Camera eye along the mean orbit normal (tilted slightly), so the orbit reads as an
+    ellipse around the globe rather than edge-on."""
+    h = np.cross(df[POS].to_numpy(), df[VEL].to_numpy()).mean(axis=0)
+    norm = np.linalg.norm(h)
+    normal = h / norm if norm > 0 else np.array([0.0, 0.0, 1.0])
+    # Tilt towards the first position so the view has some depth.
+    first = df[POS].to_numpy()[0]
+    direction = normal + 0.35 * first / np.linalg.norm(first)
+    x, y, z = distance * direction / np.linalg.norm(direction)
     return dict(x=float(x), y=float(y), z=float(z))
 
 
@@ -494,7 +498,7 @@ def time_series_figure(
     return fig
 
 
-def entry_corridor_figure(df: pd.DataFrame) -> go.Figure:
+def altitude_speed_figure(df: pd.DataFrame) -> go.Figure:
     fig = go.Figure(
         go.Scatter(
             x=df["speed_kms"],
@@ -588,7 +592,7 @@ def build_figures(df: pd.DataFrame) -> dict[str, go.Figure]:
             log_y=True,
             height=240,
         ),
-        "corridor": entry_corridor_figure(df),
+        "corridor": altitude_speed_figure(df),
     }
     if df["thrust_n"].max() > 0:
         figs["thrust"] = time_series_figure(
@@ -698,18 +702,15 @@ def _kpi(label: str, value: str, sub: str = "") -> str:
 
 
 class _PlotRenderer:
-    """Renders figures to HTML fragments, inlining plotly.js once for the whole page."""
+    """Renders figures to HTML fragments. plotly.js itself is loaded once in <head>."""
 
     def __init__(self, figs: dict[str, go.Figure]):
         self.figs = figs
-        self._plotly_included = False
 
     def plot(self, fig_id: str) -> str:
-        include: str | bool = "inline" if not self._plotly_included else False
-        self._plotly_included = True
         return self.figs[fig_id].to_html(
             full_html=False,
-            include_plotlyjs=include,
+            include_plotlyjs=False,
             div_id=fig_id,
             config={"displaylogo": False, "responsive": True},
         )
@@ -863,7 +864,7 @@ def render_html(df: pd.DataFrame, source: Path | None = None) -> str:
       {card("momentum", "Angular momentum change", "|Δh| / |h₀|")}
     </div>
     <div class="grid" style="margin-top:16px">
-      {card("corridor", "Entry corridor", "Altitude against inertial speed, shaded by mission time")}
+      {card("corridor", "Altitude vs speed", "Geodetic altitude against inertial speed, shaded by mission time")}
     </div>
   </section>
 
@@ -880,6 +881,7 @@ def render_html(df: pd.DataFrame, source: Path | None = None) -> str:
 <footer>Generated from {html.escape(source.name if source else "telemetry")} · KosmOSS</footer>
 <script>{LINK_JS % json.dumps(LINKED_TIME_CHARTS)}</script>
 """
+    plotly_js = f"<script>{plotly.offline.get_plotlyjs()}</script>"
     geo_assets = (
         "<script>window.PlotlyGeoAssets = {topojson: {world_110m: "
         f"{WORLD_TOPOJSON.read_text(encoding='utf-8')}}}}};</script>"
@@ -887,7 +889,7 @@ def render_html(df: pd.DataFrame, source: Path | None = None) -> str:
     return (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>KosmOSS Mission Dashboard</title><style>{CSS}</style>{geo_assets}</head>"
+        f"<title>KosmOSS Mission Dashboard</title><style>{CSS}</style>{plotly_js}{geo_assets}</head>"
         f"<body>{body}</body></html>"
     )
 

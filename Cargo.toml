@@ -1,19 +1,36 @@
 [package]
-name = "KosmOSS"
+name = "kosmoss"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.88"
+description = "Spacecraft 6-DOF simulation, guidance, navigation and control"
+license = "Apache-2.0"
+repository = "https://github.com/Kosmos-Industries/KosmOSS"
+readme = "README.md"
+keywords = ["aerospace", "spacecraft", "orbital-mechanics", "simulation", "gnc"]
+categories = ["science", "simulation"]
+
+[dependencies]
+csv = "1.3"
+hifitime = "3.9"
+nalgebra = "0.32"
+reqwest = { version = "0.11", features = ["blocking"] }
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2"
 
 [build-dependencies]
 reqwest = { version = "0.11", features = ["blocking"] }
 
-[dependencies]
-nalgebra = "0.32.3"  # For linear algebra and vectors
-rand = "0.8.5"       # For random number generation if needed
-csv = "1.3"
-approx = "0.5"  # For float comparisons in tests
-hifitime = "3.9.0"  # Latest stable version
-chrono = "0.4"
-dirs = "5.0"
-lazy_static = "1.4"
-reqwest = { version = "0.11", features = ["blocking"] }
-serde = { version = "1.0", features = ["derive"] }
+[dev-dependencies]
+approx = "0.5"
+
+[profile.release]
+debug = "line-tables-only"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

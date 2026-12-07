@@ -1,28 +1,35 @@
-use super::attitude::{angular_acceleration, quaternion_derivative};
+//! Coupled translational and rotational equations of motion.
+
+use super::attitude::angular_acceleration;
 use super::drag::drag_force;
 use super::gravity::gravity_acceleration;
-use crate::models::spacecraft::SpacecraftProperties;
-use crate::models::State;
+use crate::models::{SpacecraftProperties, State};
 use nalgebra as na;
 use std::marker::PhantomData;
 
+/// A system `ẋ = f(x)` that can be numerically integrated.
 pub trait EquationsOfMotion {
     type State;
-    fn compute_derivative(&self, state: &Self::State) -> Self::State;
+
+    fn derivative(&self, state: &Self::State) -> Self::State;
 }
 
-pub struct SpacecraftDynamics<'a, T: SpacecraftProperties> {
-    thrust: Option<na::Vector3<f64>>,
-    torque: Option<na::Vector3<f64>>,
-    _phantom: PhantomData<&'a T>,
+/// 6-DOF spacecraft dynamics under gravity, drag and constant (over a step) control inputs.
+#[derive(Debug, Clone, Copy)]
+pub struct SpacecraftDynamics<'a, T> {
+    /// Thrust force in GCRS \[N\].
+    pub thrust: na::Vector3<f64>,
+    /// Control torque in the body frame \[N m\].
+    pub torque: na::Vector3<f64>,
+    _spacecraft: PhantomData<&'a T>,
 }
 
-impl<'a, T: SpacecraftProperties> SpacecraftDynamics<'a, T> {
-    pub fn new(thrust: Option<na::Vector3<f64>>, torque: Option<na::Vector3<f64>>) -> Self {
+impl<T> SpacecraftDynamics<'_, T> {
+    pub fn new(thrust: na::Vector3<f64>, torque: na::Vector3<f64>) -> Self {
         Self {
             thrust,
             torque,
-            _phantom: PhantomData,
+            _spacecraft: PhantomData,
         }
     }
 }
@@ -30,25 +37,18 @@ impl<'a, T: SpacecraftProperties> SpacecraftDynamics<'a, T> {
 impl<'a, T: SpacecraftProperties> EquationsOfMotion for SpacecraftDynamics<'a, T> {
     type State = State<'a, T>;
 
-    fn compute_derivative(&self, state: &Self::State) -> Self::State {
-        let mut derivative = State::zero(state.spacecraft);
+    fn derivative(&self, state: &Self::State) -> Self::State {
+        let external_force =
+            drag_force(state.spacecraft, &state.position, &state.velocity) + self.thrust;
 
-        // Position derivative is velocity
-        derivative.position = state.velocity;
-
-        // Velocity derivative (gravity + thrust + drag)
-        derivative.velocity = gravity_acceleration(&state.position)
-            + drag_force(state.spacecraft, &state.position, &state.velocity) / state.mass;
-        if let Some(thrust) = &self.thrust {
-            derivative.velocity += thrust / state.mass;
+        Self::State {
+            position: state.velocity,
+            velocity: gravity_acceleration(&state.position) + external_force / state.mass,
+            angular_velocity: angular_acceleration(state, &self.torque),
+            quaternion: state
+                .quaternion
+                .kinematics_derivative(&state.angular_velocity),
+            ..state.zeroed_derivative()
         }
-
-        // Angular acceleration (Euler's equation)
-        derivative.angular_velocity = angular_acceleration(state, self.torque);
-
-        // Quaternion derivative
-        derivative.quaternion = quaternion_derivative(state);
-
-        derivative
     }
 }

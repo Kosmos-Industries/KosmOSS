@@ -1,103 +1,122 @@
-use crate::constants::{G, M_EARTH};
-use crate::models::spacecraft::SpacecraftProperties;
-use crate::physics::orbital::OrbitalMechanics;
+//! Apsis-targeting (Hohmann-style) orbit-raising guidance.
+
+use crate::constants::MU_EARTH;
+use crate::models::SpacecraftProperties;
+use crate::physics::orbital::{Apsides, Apsis};
 use nalgebra as na;
 
-#[allow(dead_code)]
+/// Burns prograde/retrograde at the opposite apsis until the targeted apsis reaches
+/// `target_radius`.
+///
+/// To change the apoapsis it burns at periapsis, and vice versa.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ApsisType {
-    Perigee,
-    Apogee,
-}
-
-#[allow(dead_code)]
 pub struct ApsisTargeting {
     target_radius: f64,
-    apsis_type: ApsisType,
+    target: Apsis,
     start_time: f64,
+    /// Radius tolerance for both "at apsis" and "target reached" checks \[m\].
+    tolerance: f64,
+    /// Upper bound on the Δv requested per call \[m/s\].
+    max_delta_v: f64,
 }
 
-#[allow(dead_code)]
 impl ApsisTargeting {
-    pub fn new(target_radius: f64, apsis_type: ApsisType, start_time: f64) -> Self {
+    pub const DEFAULT_TOLERANCE: f64 = 100.0;
+    pub const DEFAULT_MAX_DELTA_V: f64 = 100.0;
+
+    /// Targets `target` to reach `target_radius` \[m\], starting at mission time `start_time` \[s\].
+    pub fn new(target_radius: f64, target: Apsis, start_time: f64) -> Self {
         Self {
             target_radius,
-            apsis_type,
+            target,
             start_time,
+            tolerance: Self::DEFAULT_TOLERANCE,
+            max_delta_v: Self::DEFAULT_MAX_DELTA_V,
         }
     }
 
-    // Getter methods
-    pub fn get_apsis_type(&self) -> ApsisType {
-        self.apsis_type
+    pub fn target(&self) -> Apsis {
+        self.target
     }
 
-    pub fn get_target_radius(&self) -> f64 {
+    pub fn target_radius(&self) -> f64 {
         self.target_radius
     }
 
-    pub fn get_desired_force<T: SpacecraftProperties>(
+    /// Commanded thrust force in GCRS \[N\] for the current state.
+    ///
+    /// The command is the force that would deliver the remaining Δv (clamped to
+    /// `max_delta_v`) over one second.
+    pub fn desired_force<T: SpacecraftProperties>(
         &self,
         spacecraft: &T,
-        r_current: &na::Vector3<f64>,
-        v_current: &na::Vector3<f64>,
-        time_since_start: f64,
+        r: &na::Vector3<f64>,
+        v: &na::Vector3<f64>,
+        mission_time: f64,
     ) -> na::Vector3<f64> {
-        if time_since_start < self.start_time {
+        if mission_time < self.start_time {
             return na::Vector3::zeros();
         }
 
-        // Get current apsides
-        let (ra, rp) = OrbitalMechanics::compute_apsides(r_current, v_current);
+        let apsides = Apsides::from_cartesian(r, v);
+        if (apsides.radius(self.target) - self.target_radius).abs() <= self.tolerance {
+            return na::Vector3::zeros();
+        }
 
-        // Determine if we need to burn
-        let should_burn = match self.apsis_type {
-            ApsisType::Perigee => (rp - self.target_radius).abs() > 100.0, // 100m tolerance
-            ApsisType::Apogee => (ra - self.target_radius).abs() > 100.0,  // 100m tolerance
+        let burn_apsis = match self.target {
+            Apsis::Apoapsis => Apsis::Periapsis,
+            Apsis::Periapsis => Apsis::Apoapsis,
         };
-
-        if !should_burn {
+        let r_mag = r.norm();
+        if apsides.nearest(r_mag, self.tolerance) != Some(burn_apsis) {
             return na::Vector3::zeros();
         }
 
-        // Check if we're at the correct apsis for burning
-        let (at_apogee, at_perigee) = OrbitalMechanics::is_near_apsis(
-            r_current, v_current, 100.0, // 100m tolerance
+        // Vis-viva speed for the orbit with apsides (r_mag, target_radius).
+        let target_speed = (MU_EARTH * (2.0 / r_mag - 2.0 / (self.target_radius + r_mag))).sqrt();
+        let delta_v = (target_speed - v.norm()).clamp(-self.max_delta_v, self.max_delta_v);
+
+        v.normalize() * delta_v * spacecraft.mass()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::constants::WGS84_A;
+    use crate::models::SimpleSat;
+    use crate::physics::orbital::KeplerianElements;
+
+    #[test]
+    fn burns_prograde_at_periapsis_to_raise_apoapsis() {
+        let (r, v) =
+            KeplerianElements::from_apsides(WGS84_A + 300e3, WGS84_A + 400e3, 0.0, 0.0, 0.0, 0.0)
+                .to_cartesian();
+        let guidance = ApsisTargeting::new(WGS84_A + 800e3, Apsis::Apoapsis, 0.0);
+        let force = guidance.desired_force(&SimpleSat, &r, &v, 0.0);
+        assert!(force.dot(&v) > 0.0);
+    }
+
+    #[test]
+    fn idle_away_from_burn_apsis_or_before_start() {
+        let elements =
+            KeplerianElements::from_apsides(WGS84_A + 300e3, WGS84_A + 400e3, 0.0, 0.0, 0.0, 0.0);
+        let guidance = ApsisTargeting::new(WGS84_A + 800e3, Apsis::Apoapsis, 10.0);
+
+        let (r, v) = elements.to_cartesian();
+        assert_eq!(
+            guidance.desired_force(&SimpleSat, &r, &v, 0.0),
+            na::Vector3::zeros()
         );
 
-        // At apogee, burn prograde to raise perigee
-        // At perigee, burn prograde to raise apogee
-        if (self.apsis_type == ApsisType::Perigee && at_apogee)
-            || (self.apsis_type == ApsisType::Apogee && at_perigee)
-        {
-            let burn_direction = v_current.normalize();
-
-            // Calculate required delta-v based on current orbit
-            let r = r_current.magnitude();
-            let v = v_current.magnitude();
-            let mu = G * M_EARTH;
-
-            // Calculate target velocity
-            let target_v = match self.apsis_type {
-                ApsisType::Apogee => {
-                    // At perigee, calculate required velocity for new apogee
-                    (mu * (2.0 / r - 2.0 / (self.target_radius + r))).sqrt()
-                }
-                ApsisType::Perigee => {
-                    // At apogee, calculate required velocity for new perigee
-                    (mu * (2.0 / r - 2.0 / (self.target_radius + r))).sqrt()
-                }
-            };
-
-            let delta_v = target_v - v;
-            let mut burn_magnitude = delta_v.abs().min(100.0); // Limit to 100 m/s per step
-            if delta_v < 0.0 {
-                burn_magnitude *= -1.0;
-            }
-
-            return burn_direction * burn_magnitude * spacecraft.mass();
+        let (r, v) = KeplerianElements {
+            true_anomaly: 1.5,
+            ..elements
         }
-
-        na::Vector3::zeros()
+        .to_cartesian();
+        assert_eq!(
+            guidance.desired_force(&SimpleSat, &r, &v, 20.0),
+            na::Vector3::zeros()
+        );
     }
 }
